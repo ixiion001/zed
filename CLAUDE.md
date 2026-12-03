@@ -2,13 +2,14 @@
 
 Zed's own Rust guidelines still apply and are imported here:
 
-@.rules
+@AGENTS.md
 
-Upstream ships `CLAUDE.md` as a *symlink* to `.rules`. This file replaces that symlink with a regular
-file so fork-specific context can live alongside those rules — the import above preserves them. If you
-ever re-add this file, make sure git records mode **100644**: a 120000 (symlink) entry holding this
-much text makes `git checkout` fail with `ENAMETOOLONG` on macOS and Linux, which is invisible on
-Windows because `core.symlinks=false` writes symlinks out as plain files.
+Upstream keeps its agent rules in `AGENTS.md` and, since Zed 1.30, ships no `CLAUDE.md` (until then it
+was a symlink to `.rules`, which this file replaced). This file exists only in the fork, so a rebase
+meets it as an addition, and the import above keeps upstream's rules in force. It must stay mode
+**100644**: a 120000 (symlink) entry holding this much text makes `git checkout` fail with
+`ENAMETOOLONG` on macOS and Linux, which is invisible on Windows because `core.symlinks=false` writes
+symlinks out as plain files.
 
 This is **not** upstream Zed. It is `ixiion001/zed`, a fork carrying a Claude Code and Codex IDE
 integration patch on top of each upstream stable release, built and released weekly for Windows, Linux

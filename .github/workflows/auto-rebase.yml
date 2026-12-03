@@ -31,7 +31,8 @@
 # tip it replaces is archived as `auto/<old base tag>` first, and the move uses
 # a lease, so a commit pushed while the job ran makes it fail rather than vanish.
 #
-# Issues are opened only for what needs a human: a rebase conflict, a crate that
+# Issues are opened only for what needs a human: a rebase conflict it cannot
+# settle itself (see the rebase step), a crate that
 # no longer compiles or passes its tests, a push GitHub refused, or a release
 # that failed three times. Success is silent.
 #
@@ -307,10 +308,101 @@ jobs:
           # is unaffected, and the worktree is discarded when the job ends.
           git config core.symlinks false
 
+          # Some conflicts are mechanical, and a human resolving them would do
+          # exactly this. In these files the fork only *adds* lines beside
+          # upstream's -- a workspace member and dependency, a keymap block --
+          # so a conflict there means upstream added or changed lines next to
+          # ours, and keeping both sides is the resolution. The result must
+          # still parse, and the crate check and tests below still gate the
+          # whole series, so a wrong guess opens an issue instead of shipping.
+          # Cargo.lock takes upstream's side and is regenerated once the series
+          # is replayed. Any other conflicting file still stops the job.
+          cat > jsonc-check.py <<'PY'
+          import json, re, sys
+          text = open(sys.argv[1], encoding="utf-8").read()
+          out, i, n = [], 0, len(text)
+          while i < n:
+              if text[i] == '"':
+                  j = i + 1
+                  while text[j] != '"':
+                      j += 2 if text[j] == "\\" else 1
+                  out.append(text[i:j + 1])
+                  i = j + 1
+              elif text.startswith("//", i):
+                  i = text.find("\n", i)
+                  i = n if i < 0 else i
+              elif text.startswith("/*", i):
+                  i = text.index("*/", i) + 2
+              else:
+                  out.append(text[i])
+                  i += 1
+          json.loads(re.sub(r",(\s*[}\]])", r"\1", "".join(out)))
+          PY
+          lock_reset=false
+          : > settled.log
+          settle() {
+            local file
+            for file in $(git diff --name-only --diff-filter=U); do
+              case "$file" in
+                Cargo.lock)
+                  git checkout --ours -- Cargo.lock 2>/dev/null || return 1
+                  lock_reset=true
+                  ;;
+                Cargo.toml|crates/zed/Cargo.toml|assets/keymaps/default-*.json)
+                  # A side that deleted the file has no stage to show: not ours to settle.
+                  git show ":1:$file" > settle.base 2>/dev/null || return 1
+                  git show ":2:$file" > settle.ours 2>/dev/null || return 1
+                  git show ":3:$file" > settle.theirs 2>/dev/null || return 1
+                  git merge-file --union settle.ours settle.base settle.theirs
+                  case "$file" in
+                    *.toml) python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' settle.ours ;;
+                    *.json) python3 jsonc-check.py settle.ours ;;
+                  esac || { echo "keeping both sides of $file does not parse" >&2; return 1; }
+                  cp settle.ours "$file"
+                  ;;
+                *)
+                  return 1
+                  ;;
+              esac
+              git add -- "$file"
+              echo "- \`$file\` at $(git rev-parse --short REBASE_HEAD 2>/dev/null || echo '?')" >> settled.log
+            done
+          }
+          in_rebase() {
+            [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]
+          }
+
           # --onto replays only our commits: everything after the old upstream
           # tag, replanted on the new one. Rebasing against the branch instead
           # would try to replay upstream's own commits onto themselves.
-          if git rebase --onto "$NEW" "$BASE"; then
+          git rebase --onto "$NEW" "$BASE" || true
+          for round in $(seq 1 300); do
+            in_rebase || break
+            # Stopped with nothing unmerged is not a conflict this can settle.
+            [ -n "$(git diff --name-only --diff-filter=U)" ] || break
+            settle || break
+            if git diff --cached --quiet; then
+              # Taking upstream's side can leave a commit with nothing in it.
+              GIT_EDITOR=true git rebase --skip || true
+            else
+              GIT_EDITOR=true git rebase --continue || true
+            fi
+          done
+
+          if ! in_rebase; then
+            if [ -s settled.log ]; then
+              { echo "Settled by keeping both sides:"; cat settled.log; } | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+            if [ "$lock_reset" = true ]; then
+              # Fills in what taking upstream's lock left out -- this fork's
+              # crate -- without upgrading anything else.
+              cargo metadata --format-version 1 > /dev/null
+              if ! git diff --quiet -- Cargo.lock; then
+                git add Cargo.lock
+                git commit -q -m "chore: Update Cargo.lock for $NEW"
+              fi
+              echo "Cargo.lock: upstream's, plus this fork's crate." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
             # .github/README.md names the base tag in its compare links and its
             # `git fetch zed tag` line. The guard on a preceding `-` keeps the
             # changelog's own `cc-v1.2.3-1` release names as they were.

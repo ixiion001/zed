@@ -31,8 +31,12 @@ Plus a **43-line graft** into existing Zed code: `crates/project/src/project.rs`
 port (18 lines), `crates/project/src/terminals.rs` injects `CLAUDE_CODE_SSE_PORT` +
 `ENABLE_IDE_INTEGRATION` into local integrated terminals inside `resolve_directory_environment`, the
 one function all three spawn paths call (21 lines), `crates/zed/src/main.rs` calls
-`claude_code_ide::init(cx)` (1 line), and three `Cargo.toml` lines. The three default keymaps carry
-nine more lines for the `@`-mention shortcut.
+`claude_code_ide::init(cx)` (1 line), and three `Cargo.toml` lines. The three default keymaps each
+open with a small block for the `@`-mention shortcut: at the top, where upstream seldom edits. It cannot
+move into the crate, because Zed rebuilds every binding from the keymap files on each keymap reload, so
+one registered from code would vanish. Apart from these and `Cargo.lock`, the fork edits no upstream
+file; everything else it carries is a file upstream does not have. Keep it that way: every upstream
+file the series touches is a place a weekly rebase can stop.
 
 That graft is the entire long-term maintenance surface, and it is the number to watch. It was 46
 lines when the crate arrived; `95bc78c320` took it to 85 by pasting the remote-terminal check into
@@ -48,7 +52,10 @@ git diff --shortstat v<base>..HEAD -- crates/project/ crates/zed/src/main.rs cra
 Small is the whole point: rebasing 1.16.3 → 1.17.2, across 118 upstream commits, cost exactly **one
 line** of conflict resolution — upstream's `chrono` landing next to our `claude_code_ide` in
 `crates/zed/Cargo.toml` — and 1.26.2 → 1.29.3 cost none. When a rebase does conflict, it is in the
-root `Cargo.toml` or the keymaps, where upstream adds a line beside ours; keep both.
+root `Cargo.toml` or the keymaps, where upstream adds a line beside ours; keep both. The weekly job
+does exactly that by itself for `Cargo.toml`, `crates/zed/Cargo.toml` and the keymaps (as long as the
+result still parses), and takes upstream's `Cargo.lock` and regenerates it. A conflict anywhere else,
+or one that does not parse, still opens an issue.
 
 The crate is also built on its own (`cargo test -p claude_code_ide`, here and in CI), without the
 feature unification an editor build gets. It must name every feature it uses itself: upstream dropped

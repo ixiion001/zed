@@ -1,4 +1,15 @@
 [
+  // Claude Code IDE integration (this fork, not upstream Zed): insert the active
+  // editor's selection into the CLI prompt as an @ mention, the VS Code
+  // extension's shortcut. First in the file on purpose: upstream rarely edits
+  // the top, so a rebase onto a new Zed seldom meets this block.
+  {
+    "context": "Workspace",
+    "use_key_equivalents": true,
+    "bindings": {
+      "ctrl-alt-k": "claude_code_ide::MentionSelection",
+    },
+  },
   // Standard Windows bindings
   {
     "use_key_equivalents": true,
@@ -636,9 +647,6 @@
     "use_key_equivalents": true,
     "bindings": {
       "alt-/": "which_key::ShowPendingBindings",
-      // Claude Code IDE integration: insert the active editor's selection into
-      // the CLI prompt as an @ mention, the VS Code extension's shortcut.
-      "ctrl-alt-k": "claude_code_ide::MentionSelection",
       // Move focus between the major regions of the window (editor, open
       // panels, status bar). Accessibility navigation; mirrors VS Code's
       // "Focus Next/Previous Part". `ctrl-f6` mirrors `f6` so region navigation

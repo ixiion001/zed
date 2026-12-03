@@ -192,6 +192,28 @@ jobs:
           printf '<key>ZedCommitSha</key>\n<string>%s</string>\n' "$GITHUB_SHA" \
             > crates/zed/resources/info/CommitSha.plist
 
+          # dmg-license can fail with EAGAIN while diskimages-helper from
+          # `hdiutil create` still holds the DMG. The retry used to be an edit
+          # to bundle-mac, which made that upstream file one more place a
+          # rebase could conflict. A wrapper earlier on PATH than npm's global
+          # bin does the same from outside: bundle-mac still installs and calls
+          # `dmg-license`, and reaches this first.
+          wrapper="$RUNNER_TEMP/dmg-license-retry"
+          mkdir -p "$wrapper"
+          cat > "$wrapper/dmg-license" <<'WRAPPER'
+          #!/usr/bin/env bash
+          here=$(cd "$(dirname "$0")" && pwd)
+          real=$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd: -) command -v dmg-license)
+          for attempt in 1 2 3 4 5; do
+            "$real" "$@" && exit 0
+            [ "$attempt" -lt 5 ] || exit 1
+            echo "dmg-license failed (attempt $attempt/5), retrying in 5s"
+            sleep 5
+          done
+          WRAPPER
+          chmod +x "$wrapper/dmg-license"
+          export PATH="$wrapper:$PATH"
+
           ./script/bundle-mac aarch64-apple-darwin
 
           rel="target/aarch64-apple-darwin/release"
